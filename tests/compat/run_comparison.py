@@ -30,9 +30,9 @@ from bxengine.tokenizer.tokenize import Tokenizer, TokenizationResult
 from bxengine.parsing.parser import Parser, ParsingResult
 from bxengine.runtime.executor import Executor, ExecutorResult
 from bxengine.runtime.extensions.builtin import BuiltinExtension
+from bxengine.exceptions import BxeRuntimeSyntaxException
 from bxengine.runtime.extensions.BxeExtension import (
     BxeStatefulExtension,
-    BxeRuntimeSyntaxException,
     bpp_function,
 )
 

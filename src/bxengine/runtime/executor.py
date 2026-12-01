@@ -3,7 +3,7 @@ from __future__ import annotations
 import inspect
 import types
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional, get_origin, get_args, Union
+from typing import Any, Callable, Sequence, get_origin, get_args, Union
 
 from bxengine.exceptions import BxeRuntimeException, BxeRecursionException
 from bxengine.parsing.nodes import Node, Nodes
@@ -11,6 +11,7 @@ from bxengine.runtime.context import RuntimeContext, MacroInvocationFrame, Macro
 from bxengine.runtime.extensions.BxeExtension import (
     BxeExtensionBase,
     BxeStatefulExtension,
+    iter_bpp_functions,
 )
 from bxengine.runtime.extensions.builtin import create_default_builtin_extensions
 from bxengine.spans import SpanData
@@ -47,93 +48,65 @@ class ExecutorSession:
     stateful_extensions: list[BxeStatefulExtension] = field(default_factory=list)
 
 
-def _safe_cut(s: Any, num: int = 15) -> str:
-    return str(s)[:num] + ("..." if len(str(s)) > num else "")
-
-
-def _is_number(v: Any) -> bool:
-    try:
-        float(v)
-        return True
-    except (ValueError, TypeError):
-        return False
-
-
-def _is_whole(v: Any) -> bool:
-    try:
-        i = int(v)
-        f = float(v)
-        return f - i == 0
-    except (ValueError, TypeError):
-        return False
-
-
-def _is_optional(target_type):
+def _is_optional(target_type: Any) -> bool:
     origin = get_origin(target_type)
     if origin is Union or origin is types.UnionType:
         return type(None) in get_args(target_type)
     return False
 
-def _extract_non_optional(typ):
+
+def _extract_non_optional(typ: Any) -> Any:
     if _is_optional(typ):
         args = [arg for arg in get_args(typ) if arg is not type(None)]
         return args[0] if len(args) == 1 else Union[tuple(args)]
     return typ
 
+
+def _is_str_or_list(target_type: Any) -> bool:
+    origin = get_origin(target_type)
+    if origin is Union or origin is types.UnionType:
+        normalized = {get_origin(arg) or arg for arg in get_args(target_type)}
+        return normalized == {str, list}
+    return False
+
 def _scan_extension(ext: BxeExtensionBase) -> list[tuple[str, FunctionEntry]]:
     entries: list[tuple[str, FunctionEntry]] = []
-    for attr_name in dir(ext):
-        if attr_name.startswith("_"):
-            continue
-        attr = getattr(ext, attr_name, None)
-        if attr is None:
-            continue
-        if callable(attr) and getattr(attr, "_is_bpp_function", False):
-            name = getattr(attr, "_bpp_function_name", attr_name).upper()
-            aliases = tuple(
-                str(alias).upper() for alias in getattr(attr, "_bpp_function_aliases", ())
+    for desc in iter_bpp_functions(ext):
+        sig = inspect.signature(desc.func)
+        parameters = list(sig.parameters.values())
+        parameter_annotations = tuple(p.annotation for p in parameters)
+        coercion_annotations = tuple(
+            (
+                None
+                if (ann is inspect.Parameter.empty or ann is Any or ann is object)
+                else ann
             )
-            is_node_transformer = getattr(attr, "_node_transformer", False)
-            sig = inspect.signature(attr)
-            parameters = list(sig.parameters.values())
-            parameter_annotations = tuple(p.annotation for p in parameters)
-            coercion_annotations = tuple(
-                (
-                    None
-                    if (ann is inspect.Parameter.empty or ann is Any or ann is object)
-                    else ann
-                )
-                for p, ann in zip(parameters, parameter_annotations)
-                if p.name != "context"
-            )
-            context_parameter_index = next(
-                (i for i, p in enumerate(parameters) if p.name == "context"),
-                None,
-            )
-            context_parameter_kind = (
-                parameters[context_parameter_index].kind
-                if context_parameter_index is not None
-                else None
-            )
-            entry = FunctionEntry(
-                func=attr,
-                is_node_transformer=is_node_transformer,
-                extension_instance=ext,
-                parameter_annotations=parameter_annotations,
-                coercion_annotations=coercion_annotations,
-                context_parameter_index=context_parameter_index,
-                context_parameter_kind=context_parameter_kind,
-                node_transformer_accepts_context=(
-                    is_node_transformer and context_parameter_index is not None
-                ),
-            )
-            # Register primary function name plus optional aliases.
-            seen_names = set()
-            for resolved_name in (name, *aliases):
-                if resolved_name in seen_names:
-                    continue
-                seen_names.add(resolved_name)
-                entries.append((resolved_name, entry))
+            for p, ann in zip(parameters, parameter_annotations)
+            if p.name != "context"
+        )
+        context_parameter_index = next(
+            (i for i, p in enumerate(parameters) if p.name == "context"),
+            None,
+        )
+        context_parameter_kind = (
+            parameters[context_parameter_index].kind
+            if context_parameter_index is not None
+            else None
+        )
+        entry = FunctionEntry(
+            func=desc.func,
+            is_node_transformer=desc.is_node_transformer,
+            extension_instance=ext,
+            parameter_annotations=parameter_annotations,
+            coercion_annotations=coercion_annotations,
+            context_parameter_index=context_parameter_index,
+            context_parameter_kind=context_parameter_kind,
+            node_transformer_accepts_context=(
+                desc.is_node_transformer and context_parameter_index is not None
+            ),
+        )
+        for resolved_name in desc.resolved_names:
+            entries.append((resolved_name, entry))
     return entries
 
 
@@ -182,12 +155,12 @@ class Executor:
         )
 
     def execute(
-        self, nodes: list[Node]
+        self, nodes: Sequence[Node]
     ) -> ExecutorResult.Success | ExecutorResult.Error:
         return self.execute_in_session(nodes, self.create_session())
 
     def execute_in_session(
-        self, nodes: list[Node], session: ExecutorSession
+        self, nodes: Sequence[Node], session: ExecutorSession
     ) -> ExecutorResult.Success | ExecutorResult.Error:
         context = session.context
         context.macro_nested_calls_used = 0
@@ -374,30 +347,22 @@ class Executor:
         return coerced
 
     @staticmethod
-    def _coerce_value(value: Any, target_type: type) -> Any:
-        #print(value, target_type)
+    def _coerce_value(value: Any, target_type: Any) -> Any:
         if value is None:
-            #print("none!")
             return value
         if _is_optional(target_type):
             if value == "":
-                #print("emptystr -> none!")
                 return None
             target_type = _extract_non_optional(target_type)
-        if target_type is float and isinstance(value, int):
-            #print("int -> float!")
+        if target_type is float and isinstance(value, int) and not isinstance(value, bool):
             return float(value)
         if target_type is int and isinstance(value, float):
-            #print("float -> int!")
-            return int(value)
-        if target_type == str | list or target_type == Union[str, list]:
+            return int(value) if value.is_integer() else value
+        if _is_str_or_list(target_type):
             if isinstance(value, list):
-                #print("str | list -> list!")
                 return value
-            #print("str | list -> str!")
             return str(value)
         if target_type is str:
-            #print("str!")
             return str(value)
         if target_type in (int, float) and isinstance(value, str):
             try:
@@ -454,6 +419,3 @@ class Executor:
 
     def evaluate_node(self, node: Node, context: RuntimeContext) -> Any:
         return self._evaluate_node(node, context)
-
-if __name__ == "__main__":
-    print(_extract_non_optional(int | str | None))

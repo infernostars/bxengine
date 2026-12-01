@@ -4,7 +4,7 @@ import inspect
 import re
 from dataclasses import dataclass
 
-from bxengine.runtime.extensions import BxeExtensionBase
+from bxengine.runtime.extensions.BxeExtension import BxeExtensionBase, iter_bpp_functions
 
 
 _DOC_TAG_PATTERN = re.compile(r"^@(?P<tag>[a-zA-Z][a-zA-Z0-9_-]*)\b(?:\s+(?P<body>.*))?$")
@@ -42,51 +42,35 @@ def get_docs(ext: type[BxeExtensionBase]) -> dict[str, FunctionDoc]:
         getattr(ext, "_bpp_function_category", _default_category_for_extension(ext))
     )
 
-    for attr_name in dir(ext):
-        if attr_name.startswith("_"):
-            continue
-        attr = getattr(ext, attr_name, None)
-        if attr is None:
-            continue
-        if callable(attr) and getattr(attr, "_is_bpp_function", False):
-            primary = _normalize_name(getattr(attr, "_bpp_function_name", attr_name))
-            aliases = tuple(
-                _normalize_name(alias)
-                for alias in getattr(attr, "_bpp_function_aliases", ())
-                if str(alias) != ""
-            )
-            raw_doc = inspect.getdoc(attr)
-            parsed = parse_docstring(raw_doc)
-            category = (
-                getattr(attr, "_bpp_function_category", None)
-                or parsed.category
-                or default_category
-            )
-            category = _clean_category(str(category))
-            is_node_transformer = bool(getattr(attr, "_node_transformer", False))
+    for desc in iter_bpp_functions(ext):
+        raw_doc = inspect.getdoc(desc.func)
+        parsed = parse_docstring(raw_doc)
+        category = _clean_category(
+            str(desc.category or parsed.category or default_category)
+        )
 
-            for name in _dedupe_names((primary, *aliases)):
-                alias_of = None if name == primary else primary
-                signature = build_signature_from_docstring(name, raw_doc)
-                markdown = format_docstring_markdown(
-                    raw_doc,
-                    primary_name=primary,
-                    current_name=name,
-                    aliases=aliases,
-                    category=category,
-                )
-                ext_docs[name] = FunctionDoc(
-                    name=name,
-                    primary_name=primary,
-                    aliases=aliases,
-                    signature=signature,
-                    raw_doc=raw_doc,
-                    documentation_markdown=markdown,
-                    category=category,
-                    is_alias=alias_of is not None,
-                    alias_of=alias_of,
-                    is_node_transformer=is_node_transformer,
-                )
+        for name in desc.resolved_names:
+            alias_of = None if name == desc.primary_name else desc.primary_name
+            signature = build_signature_from_docstring(name, raw_doc)
+            markdown = format_docstring_markdown(
+                raw_doc,
+                primary_name=desc.primary_name,
+                current_name=name,
+                aliases=desc.aliases,
+                category=category,
+            )
+            ext_docs[name] = FunctionDoc(
+                name=name,
+                primary_name=desc.primary_name,
+                aliases=desc.aliases,
+                signature=signature,
+                raw_doc=raw_doc,
+                documentation_markdown=markdown,
+                category=category,
+                is_alias=alias_of is not None,
+                alias_of=alias_of,
+                is_node_transformer=desc.is_node_transformer,
+            )
     return ext_docs
 
 
@@ -236,21 +220,6 @@ def format_docstring_markdown(
         parts.append("**Notes**\n" + "\n".join(f"- {item}" for item in parsed.notes))
 
     return "\n\n".join(part for part in parts if part).strip() or None
-
-
-def _normalize_name(value: object) -> str:
-    return str(value).upper()
-
-
-def _dedupe_names(names: tuple[str, ...]) -> tuple[str, ...]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for name in names:
-        if name in seen:
-            continue
-        seen.add(name)
-        out.append(name)
-    return tuple(out)
 
 
 def _clean_category(category: str) -> str:

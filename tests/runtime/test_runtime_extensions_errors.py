@@ -1,13 +1,63 @@
+from typing import Any, Sequence
+
+from bxengine.exceptions import BxeRuntimeSyntaxException
+from bxengine.parsing.nodes import Node, Nodes
 from bxengine.runtime.executor import Executor, ExecutorResult
 from bxengine.runtime.extensions.builtin import BuiltinExtension
 from bxengine.runtime.extensions.BxeExtension import (
+    BxeStatefulExtension,
     BxeStatelessExtension,
-    GlobalVariableBppExtension,
-    MyBxeExtension,
     bpp_function,
 )
+from bxengine.runtime.extensions.discord_stub import BrainGlobalExtension, BrainUserExtension
+from bxengine.spans import SpanData
 
 from conftest import run_program, run_program_raw
+
+
+class MyBxeExtension(BxeStatelessExtension):
+    @staticmethod
+    @bpp_function()
+    def test_basic() -> int:
+        return 1
+
+    @staticmethod
+    @bpp_function()
+    def test_args(val: int) -> int:
+        return val * 2
+
+    @staticmethod
+    @bpp_function()
+    def test_argsfloat(val: float) -> float:
+        return val * 2
+
+    @staticmethod
+    @bpp_function(node_transformer=True)
+    def test_nodetransform(_nodes: list[Node], span: SpanData) -> Node:
+        return Nodes.Number("1", span)
+
+
+class GlobalVariableBppExtension(BxeStatefulExtension):
+    def __init__(self):
+        self.global_variables: dict[str, Any] = {}
+
+    def post_parse_hook(self, nodes: Sequence[Node]):
+        pass
+
+    @bpp_function("GLOBAL")
+    def global_fn(self, func_type: str, variable: str, value: Any | None = None) -> Any:
+        match func_type.lower():
+            case "define":
+                self.global_variables[variable] = value
+                return ""
+            case "var":
+                if value is not None:
+                    raise BxeRuntimeSyntaxException("GLOBAL VAR expected 2 parameters, but got 3")
+                if variable not in self.global_variables:
+                    raise NameError(f"No global variable by the name {variable} defined")
+                return self.global_variables[variable]
+            case _:
+                raise BxeRuntimeSyntaxException("GLOBAL needs a function type parameter")
 
 
 class AliasExtension(BxeStatelessExtension):
@@ -136,3 +186,49 @@ class TestErrors:
 
         res = Tokenizer.tokenize('"unclosed')
         assert isinstance(res, TokenizationResult.Success)
+
+    def test_brain_global_rejects_empty_name_and_falsy_extra_arg(self):
+        res_empty = run_program_raw('[GLOBAL DEFINE "" 1]', stateful_extensions=[BrainGlobalExtension])
+        assert isinstance(res_empty, ExecutorResult.Error)
+        assert isinstance(res_empty.exception, NameError)
+
+        res_extra = run_program_raw(
+            '[GLOBAL DEFINE x 1][GLOBAL VAR x 0]',
+            stateful_extensions=[BrainGlobalExtension],
+        )
+        assert isinstance(res_extra, ExecutorResult.Error)
+        assert isinstance(res_extra.exception, BxeRuntimeSyntaxException)
+
+    def test_brain_user_rejects_empty_name(self):
+        res_empty = run_program_raw('[USER DEFINE "" 1]', stateful_extensions=[BrainUserExtension])
+        assert isinstance(res_empty, ExecutorResult.Error)
+        assert isinstance(res_empty.exception, NameError)
+
+    def test_log_defaults_to_natural_log(self):
+        import math
+
+        out = float(run_program(f"[LOG {math.e}]"))
+        assert math.isclose(out, 1.0)
+
+    def test_math_empty_expression_raises_value_error(self):
+        res = run_program_raw('[MATH ""]')
+        assert isinstance(res, ExecutorResult.Error)
+        assert isinstance(res.exception, ValueError)
+
+    def test_index_rejects_non_whole_float(self):
+        res = run_program_raw("[INDEX [ARRAY a b c] [MATH 1 + 0.9]]")
+        assert isinstance(res, ExecutorResult.Error)
+        assert isinstance(res.exception, TypeError)
+
+    def test_try_restores_last_exception_when_fallback_raises(self):
+        from bxengine.tokenizer.tokenize import Tokenizer
+        from bxengine.parsing.parser import Parser
+
+        exe = Executor()
+        session = exe.create_session()
+        code = '[TRY [THROW "first"] [THROW "second"]]'
+        tok = Tokenizer.tokenize(code)
+        par = Parser.parse(code, tok.tokens)
+        res = exe.execute_in_session(par.nodes, session)
+        assert isinstance(res, ExecutorResult.Error)
+        assert session.context.last_exception is None

@@ -1,9 +1,10 @@
-from abc import ABC
-from typing import Callable, Any
+from __future__ import annotations
 
-from bxengine.exceptions import BxeRuntimeSyntaxException
-from bxengine.parsing.nodes import Node, Nodes
-from bxengine.spans import SpanData
+from abc import ABC
+from dataclasses import dataclass
+from typing import Callable, Iterator, Sequence
+
+from bxengine.parsing.nodes import Node
 
 
 def bpp_function(
@@ -31,56 +32,59 @@ def bpp_function(
         return func
     return decorator
 
+
+@dataclass(frozen=True)
+class BppFunctionDescriptor:
+    func: Callable
+    primary_name: str
+    aliases: tuple[str, ...]
+    resolved_names: tuple[str, ...]
+    is_node_transformer: bool
+    category: str | None
+
+
+def iter_bpp_functions(
+    ext: BxeExtensionBase | type[BxeExtensionBase],
+) -> Iterator[BppFunctionDescriptor]:
+    """Yield metadata for each @bpp_function-decorated attribute on an extension class or instance."""
+    for attr_name in dir(ext):
+        if attr_name.startswith("_"):
+            continue
+        attr = getattr(ext, attr_name, None)
+        if attr is None or not callable(attr) or not getattr(attr, "_is_bpp_function", False):
+            continue
+
+        primary = str(getattr(attr, "_bpp_function_name", attr_name)).upper()
+        aliases = tuple(
+            str(alias).upper()
+            for alias in getattr(attr, "_bpp_function_aliases", ())
+            if str(alias) != ""
+        )
+        seen: set[str] = set()
+        resolved: list[str] = []
+        for name in (primary, *aliases):
+            if name not in seen:
+                seen.add(name)
+                resolved.append(name)
+
+        yield BppFunctionDescriptor(
+            func=attr,
+            primary_name=primary,
+            aliases=aliases,
+            resolved_names=tuple(resolved),
+            is_node_transformer=bool(getattr(attr, "_node_transformer", False)),
+            category=getattr(attr, "_bpp_function_category", None),
+        )
+
+
 class BxeExtensionBase(ABC):
     pass
+
 
 class BxeStatelessExtension(BxeExtensionBase):
     pass
 
+
 class BxeStatefulExtension(BxeExtensionBase):
-    def post_parse_hook(self, nodes: list[Node]):
+    def post_parse_hook(self, nodes: Sequence[Node]):
         pass
-
-class MyBxeExtension(BxeStatelessExtension):
-    @staticmethod
-    @bpp_function()
-    def test_basic() -> int:
-        return 1
-
-    @staticmethod
-    @bpp_function()
-    def test_args(val: int) -> int:
-        return val * 2
-
-    @staticmethod
-    @bpp_function()
-    def test_argsfloat(val: float) -> float:
-        return val * 2
-
-    @staticmethod
-    @bpp_function(node_transformer=True)
-    def test_nodetransform(_nodes: list[Node], span: SpanData) -> Node:
-        return Nodes.Number("1", span)
-
-
-class GlobalVariableBppExtension(BxeStatefulExtension):
-    def __init__(self):
-        self.global_variables: dict[str, Any] = {}
-
-    def post_parse_hook(self, nodes: list[Node]):
-        pass
-
-    @bpp_function("GLOBAL")
-    def global_fn(self, func_type: str, variable: str, value: Any | None = None) -> Any:
-        match func_type.lower():
-            case "define":
-                self.global_variables[variable] = value
-                return ""
-            case "var":
-                if value:
-                    raise BxeRuntimeSyntaxException("GLOBAL VAR expected 2 parameters, but got 3")
-                if not variable in self.global_variables.keys():
-                    raise NameError(f"No global variable by the name {variable} defined")
-                return self.global_variables[variable]
-            case _:
-                raise BxeRuntimeSyntaxException("GLOBAL needs a function type parameter")
