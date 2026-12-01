@@ -17,6 +17,12 @@ from bxengine.runtime.extensions.builtin import create_default_builtin_extension
 from bxengine.spans import SpanData
 
 _MACRO_NESTED_CALL_CAP = 4096
+_STRING_NODE = Nodes.StringNode
+_NUMBER_NODE = Nodes.Number
+_FUNCTION_NODE = Nodes.Function
+_OUTER_TEXT_NODE = Nodes.OuterText
+_KEYWORD_ONLY = inspect.Parameter.KEYWORD_ONLY
+_POSITIONAL_OR_KEYWORD = inspect.Parameter.POSITIONAL_OR_KEYWORD
 
 
 @dataclass(frozen=True)
@@ -26,6 +32,8 @@ class FunctionEntry:
     extension_instance: BxeExtensionBase | None
     parameter_annotations: tuple[Any, ...]
     coercion_annotations: tuple[Any | None, ...]
+    coercers: tuple[Callable[[Any], Any] | None, ...]
+    has_coercers: bool
     context_parameter_index: int | None
     context_parameter_kind: inspect._ParameterKind | None
     node_transformer_accepts_context: bool
@@ -69,6 +77,102 @@ def _is_str_or_list(target_type: Any) -> bool:
         return normalized == {str, list}
     return False
 
+
+def _coerce_str(value: Any) -> Any:
+    if value is None or type(value) is str:
+        return value
+    return str(value)
+
+
+def _coerce_opt_str(value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    return value if type(value) is str else str(value)
+
+
+def _coerce_int(value: Any) -> Any:
+    if value is None:
+        return None
+    t = type(value)
+    if t is int:
+        return value
+    if t is float:
+        return int(value) if value.is_integer() else value
+    if t is str:
+        try:
+            return int(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _coerce_opt_int(value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    return _coerce_int(value)
+
+
+def _coerce_float(value: Any) -> Any:
+    if value is None:
+        return None
+    t = type(value)
+    if t is float:
+        return value
+    if t is int:
+        return float(value)
+    if t is str:
+        try:
+            return float(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _coerce_opt_float(value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    return _coerce_float(value)
+
+
+def _coerce_str_or_list(value: Any) -> Any:
+    if value is None:
+        return None
+    t = type(value)
+    if t is str or t is list or isinstance(value, list):
+        return value
+    return str(value)
+
+
+def _coerce_opt_str_or_list(value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    return _coerce_str_or_list(value)
+
+
+def _coerce_opt_passthrough(value: Any) -> Any:
+    if value == "":
+        return None
+    return value
+
+
+def _build_coercer(annotation: Any) -> Callable[[Any], Any] | None:
+    if annotation is None or annotation is inspect.Parameter.empty or annotation is Any or annotation is object:
+        return None
+    optional = _is_optional(annotation)
+    target = _extract_non_optional(annotation) if optional else annotation
+    if target is str:
+        return _coerce_opt_str if optional else _coerce_str
+    if target is int:
+        return _coerce_opt_int if optional else _coerce_int
+    if target is float:
+        return _coerce_opt_float if optional else _coerce_float
+    if _is_str_or_list(target):
+        return _coerce_opt_str_or_list if optional else _coerce_str_or_list
+    if optional:
+        return _coerce_opt_passthrough
+    return None
+
+
 def _scan_extension(ext: BxeExtensionBase) -> list[tuple[str, FunctionEntry]]:
     entries: list[tuple[str, FunctionEntry]] = []
     for desc in iter_bpp_functions(ext):
@@ -84,6 +188,8 @@ def _scan_extension(ext: BxeExtensionBase) -> list[tuple[str, FunctionEntry]]:
             for p, ann in zip(parameters, parameter_annotations)
             if p.name != "context"
         )
+        coercers = tuple(_build_coercer(ann) for ann in coercion_annotations)
+        has_coercers = any(c is not None for c in coercers)
         context_parameter_index = next(
             (i for i, p in enumerate(parameters) if p.name == "context"),
             None,
@@ -99,6 +205,8 @@ def _scan_extension(ext: BxeExtensionBase) -> list[tuple[str, FunctionEntry]]:
             extension_instance=ext,
             parameter_annotations=parameter_annotations,
             coercion_annotations=coercion_annotations,
+            coercers=coercers,
+            has_coercers=has_coercers,
             context_parameter_index=context_parameter_index,
             context_parameter_kind=context_parameter_kind,
             node_transformer_accepts_context=(
@@ -188,9 +296,9 @@ class Executor:
 
     def _evaluate_function(self, node: Nodes.Function, context: RuntimeContext) -> Any:
         try:
-            func_name = node.name.upper()
+            func_name = node.upper_name
 
-            if func_name.startswith("@") and func_name in context.macros:
+            if node.is_macro_call and func_name in context.macros:
                 return self.invoke_macro(
                     macro_name=func_name,
                     argument_nodes=node.arguments,
@@ -206,13 +314,35 @@ class Executor:
             if entry.is_node_transformer:
                 return self._call_node_transformer(entry, node, context)
 
-            evaluated_args: list[Any] = []
-            for arg in node.arguments:
-                evaluated_args.append(self._evaluate_node(arg, context))
+            evaluated_args = [
+                arg.value
+                if (type(arg) is _STRING_NODE or type(arg) is _NUMBER_NODE)
+                else self._evaluate_node(arg, context)
+                for arg in node.arguments
+            ]
 
-            coerced_args = self._coerce_args(entry, evaluated_args)
-            final_args, kwargs = self._inject_context(entry, coerced_args, context)
+            if entry.has_coercers:
+                coercers = entry.coercers
+                n_args = len(evaluated_args)
+                n_coercers = len(coercers)
+                limit = n_args if n_args < n_coercers else n_coercers
+                for i in range(limit):
+                    coercer = coercers[i]
+                    if coercer is not None:
+                        val = evaluated_args[i]
+                        if coercer is _coerce_str and type(val) is str:
+                            continue
+                        evaluated_args[i] = coercer(val)
 
+            context_idx = entry.context_parameter_index
+            if context_idx is None:
+                return entry.func(*evaluated_args)
+
+            kind = entry.context_parameter_kind
+            if kind is _KEYWORD_ONLY or (kind is _POSITIONAL_OR_KEYWORD and len(evaluated_args) <= context_idx):
+                return entry.func(*evaluated_args, context=context)
+
+            final_args, kwargs = self._inject_context(entry, evaluated_args, context)
             return entry.func(*final_args, **kwargs)
         except Exception as e:
             self._attach_span_if_missing(e, node.range)
@@ -297,16 +427,16 @@ class Executor:
             raise
 
     def _evaluate_node(self, node: Node, context: RuntimeContext) -> Any:
-        if isinstance(node, Nodes.Function):
+        node_type = type(node)
+        if node_type is _FUNCTION_NODE:
             return self._evaluate_function(node, context)
-        elif isinstance(node, Nodes.Number):
-            return self._parse_number(node.value)
-        elif isinstance(node, Nodes.StringNode):
+        if node_type is _STRING_NODE or node_type is _NUMBER_NODE or node_type is _OUTER_TEXT_NODE:
             return node.value
-        elif isinstance(node, Nodes.OuterText):
+        if isinstance(node, _FUNCTION_NODE):
+            return self._evaluate_function(node, context)
+        if isinstance(node, (_NUMBER_NODE, _STRING_NODE, _OUTER_TEXT_NODE)):
             return node.value
-        else:
-            raise BxeRuntimeException(f"Unexpected node type: {type(node).__name__}")
+        raise BxeRuntimeException(f"Unexpected node type: {type(node).__name__}")
 
     def _call_node_transformer(
         self, entry: FunctionEntry, node: Nodes.Function, context: RuntimeContext

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List
 from bxengine.spans import SpanData
 
@@ -28,6 +28,13 @@ class Nodes:
         name: str
         arguments: List[Node]
         range: SpanData
+        upper_name: str = field(init=False, repr=False, compare=False)
+        is_macro_call: bool = field(init=False, repr=False, compare=False)
+
+        def __post_init__(self) -> None:
+            upper = self.name.upper()
+            object.__setattr__(self, "upper_name", upper)
+            object.__setattr__(self, "is_macro_call", upper.startswith("@"))
 
     @dataclass(frozen=True)
     class Number(Node):
