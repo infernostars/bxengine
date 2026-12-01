@@ -7,6 +7,21 @@ from bxengine.runtime.extensions.BxeExtension import BxeStatelessExtension, bpp_
 from bxengine.runtime.extensions.builtin._common import _is_number, _is_whole, _safe_cut
 
 _MULTIPLY_LIMIT = 1e50
+_MATH_OPERATORS = frozenset("+-*/^%")
+_MATH_OP_ORDER = ("^", "*/%", "+-")
+
+
+def _is_simple_math_operand(value: Any) -> bool:
+    t = type(value)
+    if t is int or t is float:
+        return True
+    if t is str and value and value[0] != "+":
+        try:
+            float(value)
+            return True
+        except ValueError:
+            return False
+    return False
 
 
 class MathExtension(BxeStatelessExtension):
@@ -19,12 +34,19 @@ class MathExtension(BxeStatelessExtension):
         """Function for math expressions.
         @parameter expression The expression to be evaluated. Can contain functions, numbers, and the +, -, *, /, ^, and % (modulo) operators.
         @returns the answer to the expression"""
+        if len(args) == 3:
+            op = args[1]
+            if type(op) is str and len(op) == 1 and op in _MATH_OPERATORS:
+                a, c = args[0], args[2]
+                if _is_simple_math_operand(a) and _is_simple_math_operand(c):
+                    out = MathExtension._math_op(a, op, c)
+                    return int(out) if type(out) is float and out.is_integer() else out
+
         expression = "".join(str(x) for x in args).replace(" ", "")
-        operators = set("+-*/^%")
         values: list[str] = []
         buffer = ""
         for c in expression:
-            if c in operators and (
+            if c in _MATH_OPERATORS and (
                 (c != "-" or len(buffer) > 0) and buffer[-1:] != "e"
             ):
                 values.append(buffer)
@@ -38,8 +60,7 @@ class MathExtension(BxeStatelessExtension):
         if not values:
             raise ValueError("MATH function requires a non-empty expression")
 
-        order = ("^", "*/%", "+-")
-        for ops in order:
+        for ops in _MATH_OP_ORDER:
             i = 0
             while i + 2 < len(values):
                 if str(values[i + 1]) in ops:
