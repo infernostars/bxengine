@@ -16,7 +16,7 @@ class ParsingResult:
 
     @dataclass(frozen=True)
     class Success:
-        nodes: List[Node]
+        nodes: Tuple[Node, ...]
         warnings: Tuple[BxeSyntaxWarning, ...] = ()
 
         def pretty(self) -> str:
@@ -29,9 +29,6 @@ class ParsingResult:
 
 
 class Parser:
-    _identity_cache: dict[int, tuple[str, Sequence[Token], ParsingResult.Success | ParsingResult.Error]] = {}
-    _identity_cache_limit: int = 512
-
     def __init__(self):
         self.nesting_level: int = 0
         self.nesting_token_indexes: List[int] = []
@@ -43,25 +40,12 @@ class Parser:
 
     @staticmethod
     def parse(contents: str, token_list: Sequence[Token]) -> ParsingResult.Success | ParsingResult.Error:
-        # Fast path for repeated runs with the same token list object (common when
-        # tokenization cache hits across multiple executions in one process).
-        cache_key = id(token_list)
-        cached = Parser._identity_cache.get(cache_key)
-        if cached is not None:
-            cached_contents, cached_tokens, cached_result = cached
-            if cached_contents == contents and cached_tokens is token_list:
-                return cached_result
-
-        result = Parser._parse_cache(contents, tuple(token_list))
-
-        if len(Parser._identity_cache) >= Parser._identity_cache_limit:
-            Parser._identity_cache.clear()
-        Parser._identity_cache[cache_key] = (contents, token_list, result)
-        return result
+        token_tuple = token_list if isinstance(token_list, tuple) else tuple(token_list)
+        return Parser._parse_cache(contents, token_tuple)
 
     @staticmethod
     @functools.lru_cache(maxsize=128, typed=False)
-    def _parse_cache(contents: str, token_list: Tuple[Token]) -> ParsingResult.Success | ParsingResult.Error:
+    def _parse_cache(contents: str, token_list: Tuple[Token, ...]) -> ParsingResult.Success | ParsingResult.Error:
         parser = Parser()
         parser.contents = contents
         parser.token_list = token_list
@@ -73,7 +57,7 @@ class Parser:
         return parser._parse_loop()
 
     def _parse_loop(self) -> ParsingResult.Success | ParsingResult.Error:
-        node_list = []
+        node_list: list[Node] = []
         while True:
             node = self._parse_once()
 
@@ -85,7 +69,7 @@ class Parser:
                 )
             elif isinstance(node, Nodes._Complete):
                 return ParsingResult.Success(
-                    nodes=node_list,
+                    nodes=tuple(node_list),
                     warnings=tuple(self.warnings),
                 )
 
