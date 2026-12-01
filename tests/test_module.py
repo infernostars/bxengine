@@ -1,6 +1,8 @@
 import io
 import sys
 
+import pytest
+
 import bxengine.module
 from bxengine.module import _module_main, _unclosed_bracket_count, run_code, run_repl
 
@@ -83,3 +85,12 @@ def test_repl_bracket_balance_ignores_quoted_and_escaped_brackets():
     assert _unclosed_bracket_count('[CONCAT "[" "\\]"]') == 0
     assert _unclosed_bracket_count(r'[CONCAT \[ \]]') == 0
     assert _unclosed_bracket_count("[CONCAT [LOWER A]") == 1
+
+
+def test_run_code_parse_error_writes_stderr_and_exits_nonzero(capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        run_code("[]")
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "empty" in captured.err.lower()

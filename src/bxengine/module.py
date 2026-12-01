@@ -13,21 +13,6 @@ from bxengine.runtime.executor import Executor, ExecutorResult
 from bxengine.syntax_warnings import BxeSyntaxWarning
 from bxengine import __version__
 
-DEFAULT_TEST = """
-[GLOBAL DEFINE descentNumber 100]
-[GLOBAL DEFINE descentAttempts 0]
-[GLOBAL DEFINE descentHighscore 15]
-
-[DEFINE number [GLOBAL VAR descentNumber]]
-[DEFINE attempts [GLOBAL VAR descentAttempts]]
-[DEFINE nextNumber [RANDINT 0 [MATH [VAR number] + 1]]]
-[IF [COMPARE [VAR nextNumber] != 0] [CONCAT "The number has gone from **" [VAR number] "** to **" [VAR nextNumber] "**. The current number of tries in this run is **" [MATH [VAR attempts] + 1] "**!
-" [IF [COMPARE [GLOBAL VAR descentHighscore] < [MATH [VAR attempts] + 1]] [CONCAT "You've successfully beaten the highscore of **" [GLOBAL VAR descentHighscore] "**, but you're still going! Good luck!"] [CONCAT "The highscore to beat is **" [GLOBAL VAR descentHighscore] "**."]]] [CONCAT "Uh oh, looks like this run has finally come to an end! You had **" [MATH [VAR attempts] + 1] "** attempts.
-" [IF [COMPARE [GLOBAL VAR descentHighscore] < [MATH [VAR atoh
-yetempts] + 1]] [CONCAT "But I'm pleased to say you beat the highscore of **" [GLOBAL VAR descentHighscore] "** with your new score of **" [MATH [VAR attempts] + 1] "**! Well done!"] [CONCAT "Unfortunately, you failed to beat the highscore of **" [GLOBAL VAR descentHighscore] "**. I'm sure next attempt will be more promising, though."]]]]
-[IF [COMPARE [VAR nextNumber] != 0] [CONCAT [GLOBAL DEFINE descentAttempts [MATH [VAR attempts] + 1]] [GLOBAL DEFINE descentNumber [VAR nextNumber]]] [CONCAT [IF [COMPARE [GLOBAL VAR descentHighscore] < [MATH [VAR attempts] + 1]] [GLOBAL DEFINE descentHighscore [MATH [VAR attempts] + 1]]] [GLOBAL DEFINE descentAttempts 0] [GLOBAL DEFINE descentNumber 100]]
-"""
-
 
 def _print_syntax_warnings(
     warnings: tuple[BxeSyntaxWarning, ...], stderr: TextIO | None = None
@@ -46,14 +31,12 @@ def _parse_code(
     code: str,
     *,
     debug: bool = False,
-    stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ):
-    stdout = stdout or sys.stdout
     stderr = stderr or sys.stderr
     tokenizer_res = Tokenizer.tokenize(code)
     if isinstance(tokenizer_res, TokenizationResult.Error):
-        print(tokenizer_res.message, "\n\n", tokenizer_res.range.debug_info(), sep="", file=stdout)
+        print(tokenizer_res.message, "\n\n", tokenizer_res.range.debug_info(), sep="", file=stderr)
         return None
 
     if debug:
@@ -63,7 +46,7 @@ def _parse_code(
     if isinstance(parser_res, ParsingResult.Error):
         if debug:
             _print_syntax_warnings(parser_res.warnings, stderr=stderr)
-        print(parser_res.message, "\n\n", parser_res.range.debug_info(), sep="", file=stdout)
+        print(parser_res.message, "\n\n", parser_res.range.debug_info(), sep="", file=stderr)
         return None
 
     if debug:
@@ -119,7 +102,7 @@ def _unclosed_bracket_count(code: str) -> int:
 def run_code(code: str, program_args: list[str] | None = None, debug: bool = False) -> None:
     nodes = _parse_code(code, debug=debug)
     if nodes is None:
-        return
+        sys.exit(1)
 
     executor = _create_cli_executor(program_args)
     result = executor.execute(nodes)
@@ -171,7 +154,7 @@ def run_repl(
             continue
         buffered_lines.clear()
 
-        nodes = _parse_code(code, debug=debug, stdout=stdout, stderr=stderr)
+        nodes = _parse_code(code, debug=debug, stderr=stderr)
         if nodes is None:
             continue
 
@@ -210,5 +193,3 @@ def _module_main():
     elif parsed.file:
         with open(parsed.file) as f:
             run_code(f.read(), parsed.args, debug=parsed.debug)
-    else:
-        run_code(DEFAULT_TEST, parsed.args, debug=parsed.debug)
