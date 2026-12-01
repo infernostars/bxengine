@@ -7,10 +7,15 @@ from bxengine.runtime.extensions.builtin._common import _safe_cut, _validate_var
 
 
 def _contains_callable(value: Any) -> bool:
-    if isinstance(value, MacroCallableValue):
+    t = type(value)
+    if t is str or t is int or t is float:
+        return False
+    if t is MacroCallableValue or isinstance(value, MacroCallableValue):
         return True
-    if isinstance(value, list):
-        return any(_contains_callable(item) for item in value)
+    if t is list or isinstance(value, list):
+        for item in value:
+            if _contains_callable(item):
+                return True
     return False
 
 
@@ -26,9 +31,16 @@ class VariablesExtension(BxeStatelessExtension):
         @parameter value the value to be assigned to the variable
         @returns nothing"""
         _validate_variable_name(name)
-        if _contains_callable(value):
-            raise TypeError("Callable macro parameters cannot be saved into variables")
-        if len(str(value)) > 100_000:
+        val_type = type(value)
+        if val_type is not str and val_type is not int and val_type is not float:
+            if _contains_callable(value):
+                raise TypeError("Callable macro parameters cannot be saved into variables")
+            val_len = len(str(value))
+        elif val_type is str:
+            val_len = len(value)
+        else:
+            val_len = 0
+        if val_len > 100_000:
             raise MemoryError(
                 f"The variable {_safe_cut(name)} is too large: "
                 f"{_safe_cut(value)} (limit 100kb)"
