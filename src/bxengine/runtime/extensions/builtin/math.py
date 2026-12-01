@@ -19,9 +19,7 @@ class MathExtension(BxeStatelessExtension):
         """Function for math expressions.
         @parameter expression The expression to be evaluated. Can contain functions, numbers, and the +, -, *, /, ^, and % (modulo) operators.
         @returns the answer to the expression"""
-        expression = "".join(
-            [str(x) if not isinstance(x, list) else str(x) for x in args]
-        ).replace(" ", "")
+        expression = "".join(str(x) for x in args).replace(" ", "")
         operators = set("+-*/^%")
         values: list[str] = []
         buffer = ""
@@ -36,6 +34,9 @@ class MathExtension(BxeStatelessExtension):
                 buffer += c
         if buffer:
             values.append(buffer)
+
+        if not values:
+            raise ValueError("MATH function requires a non-empty expression")
 
         order = ("^", "*/%", "+-")
         for ops in order:
@@ -159,8 +160,9 @@ class MathExtension(BxeStatelessExtension):
     @staticmethod
     @bpp_function(category="Math")
     def ROUND(a: Any, b: Any = 0) -> int | float:
-        """Rounds a number to the closest whole number
+        """Rounds a number to the closest whole number or specified decimal places
         @parameter a the number to be rounded
+        @optional b the number of decimal places to round to (defaults to 0)
         @returns the rounded number"""
         if not _is_number(a):
             raise ValueError(f"ROUND function parameter is not a number: {_safe_cut(a)}")
@@ -198,10 +200,10 @@ class MathExtension(BxeStatelessExtension):
 
     @staticmethod
     @bpp_function(category="Math")
-    def LOG(a: Any, b: Any) -> float:
+    def LOG(a: Any, b: Any = math.e) -> float:
         """Returns the logarithm of `a` base `b`, or the natural logarithm of `a` if `b` is omitted
         @parameter a the number to take the logarithm of
-        @parameter b the base of the logarithm; defaults to e
+        @optional b the base of the logarithm; defaults to e
         @returns the logarithm"""
         if not _is_number(a):
             raise ValueError(f"LOG function parameter is not a number: {_safe_cut(a)}")

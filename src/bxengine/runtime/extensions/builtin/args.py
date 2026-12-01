@@ -15,7 +15,7 @@ class ArgsExtension(BxeStatelessExtension):
     def ARGS(index: Any = None, context: RuntimeContext = None) -> Any:
         """Get one of the arguments provided for the program.
         If `a` is not provided, returns an array containing all arguments.
-        @parameter a an integer index into the list of arguments provided. Zero-indexed (the first is 0)
+        @optional a an integer index into the list of arguments provided. Zero-indexed (the first is 0)
         @returns the argument(s) specified"""
         if index is None:
             return context.program_args

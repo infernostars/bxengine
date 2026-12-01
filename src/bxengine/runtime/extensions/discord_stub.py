@@ -60,7 +60,7 @@ class BrainGlobalExtension(BxeStatefulExtension):
         @parameter v (DEFINE) the value to set `s` to
         @returns (DEFINE) nothing
         @returns (VAR) the value of `s`"""
-        if re.search(r"[^A-Za-z_0-9]", variable) or re.search(r"[0-9]", variable[0]):
+        if not variable or re.search(r"[^A-Za-z_0-9]", variable) or re.search(r"[0-9]", variable[0]):
             raise NameError(
                 "Global variable name must be only letters, underscores and numbers, and cannot start with a number"
             )
@@ -72,7 +72,7 @@ class BrainGlobalExtension(BxeStatefulExtension):
                 self.global_variables[variable] = value
                 return ""
             case "var":
-                if value:
+                if value is not None:
                     raise BxeRuntimeSyntaxException("GLOBAL VAR expected 2 parameters, but got 3")
                 if variable not in self.global_variables:
                     raise NameError(f"No global variable by the name {variable} defined")
@@ -107,7 +107,7 @@ class BrainUserExtension(BxeStatefulExtension):
         @returns (DEFINE) nothing
         @returns (VAR) the value of `s`
         @returns (LIST) a list of user IDs that have `s` defined"""
-        if re.search(r"[^A-Za-z_0-9]", variable) or re.search(r"[0-9]", variable[0]):
+        if not variable or re.search(r"[^A-Za-z_0-9]", variable) or re.search(r"[0-9]", variable[0]):
             raise NameError(
                 "User variable name must be only letters, underscores and numbers, and cannot start with a number"
             )
@@ -121,7 +121,7 @@ class BrainUserExtension(BxeStatefulExtension):
                 self.user_variables[db_name] = value
                 return ""
             case "var":
-                if value:
+                if value is not None:
                     db_name = variable + ":" + str(value)
                 if db_name not in self.user_variables:
                     raise NameError(f"This user does not have {variable} defined")

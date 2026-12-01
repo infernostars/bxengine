@@ -54,7 +54,7 @@ def test_function_catalog_tracks_alias_metadata():
     assert param_alias.is_alias
     assert param_alias.alias_of == "PARAMS"
     assert param_alias.primary_name == "PARAMS"
-    assert param_alias.signature == "[PARAM a]"
+    assert param_alias.signature == "[PARAM a?]"
 
     alias_doc = _function_doc_markdown(param_alias)
     assert "`PARAM` is an alias for `PARAMS`" in alias_doc

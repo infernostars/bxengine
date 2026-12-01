@@ -35,7 +35,7 @@ class ControlFlowExtension(BxeStatelessExtension):
     @bpp_function(node_transformer=True, category="Control Flow")
     def IF(nodes: list[Node], span: SpanData, context: RuntimeContext) -> Any:
         """Selects a function based on whether the condition is true
-        @parameter condition the minimum of the range, inclusive
+        @parameter condition the condition to evaluate (`0` and `"0"` are falsy; all other values are truthy)
         @parameter true the function to be run if the condition is true
         @optional false the function to be run if the condition is false
         @returns the return value of the selected function, or "" if the condition is false and the `false` parameter is not supplied"""
@@ -63,9 +63,10 @@ class ControlFlowExtension(BxeStatelessExtension):
         except Exception as exc:
             previous_exception = context.last_exception
             context.last_exception = exc
-            ret = context.executor.evaluate_node(nodes[1], context)
-            context.last_exception = previous_exception
-            return ret
+            try:
+                return context.executor.evaluate_node(nodes[1], context)
+            finally:
+                context.last_exception = previous_exception
 
     @staticmethod
     def _consume_loop_budget(context: RuntimeContext, amount: int) -> None:
@@ -296,7 +297,7 @@ class ControlFlowExtension(BxeStatelessExtension):
     def PARAMS(nodes: list[Node], span: SpanData, context: RuntimeContext) -> Any:
         """May only be used inside a macro. Get one of the parameters of the macro
         If `a` is not provided, returns an array containing all parameters
-        @parameter a the name of the argument to retrieve
+        @optional a the name of the argument to retrieve
         @returns the parameter(s) specified"""
         if len(nodes) > 1:
             raise BxeRuntimeSyntaxException("PARAMS expected 0 or 1 parameter")

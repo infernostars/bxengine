@@ -252,7 +252,7 @@ class StringExtension(BxeStatelessExtension):
         """
         try:
             return re.sub(str(b), str(c), str(a))
-        except:
+        except re.error:
             raise ValueError(f"REGEXREPLACE function could not evaluate this RegEx: {_safe_cut(b)}")
             
     @staticmethod
@@ -265,5 +265,5 @@ class StringExtension(BxeStatelessExtension):
         """
         try:
             return re.findall(str(b), str(a))
-        except:
+        except re.error:
             raise ValueError(f"REGEXMATCH function could not evaluate this RegEx: {_safe_cut(b)}")
