@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from bxengine.lsp.diagnostics import Diagnostic, collect_diagnostics
+from bxengine.lsp.diagnostics import Diagnostic, collect_diagnostics, offset_to_position
 from bxengine.lsp.functions import get_function_catalog
 from bxengine.parsing.nodes import Node, Nodes
 from bxengine.parsing.parser import Parser, ParsingResult
@@ -314,16 +314,8 @@ def _function_doc_markdown(info: Any) -> str:
 
 
 def _offset_position(source: str, offset: int) -> dict[str, int]:
-    offset = max(0, min(offset, len(source)))
-    line = source.count("\n", 0, offset)
-    line_start = source.rfind("\n", 0, offset)
-    if line_start == -1:
-        line_start = 0
-    else:
-        line_start += 1
-    prefix = source[line_start:offset]
-    character_utf16 = len(prefix.encode("utf-16-le")) // 2
-    return {"line": line, "character": character_utf16}
+    pos = offset_to_position(source, offset)
+    return {"line": pos.line, "character": pos.character}
 
 
 def position_to_offset(source: str, line: int, character_utf16: int) -> int:
@@ -385,14 +377,8 @@ def word_at_offset(source: str, offset: int) -> tuple[str, int, int]:
 
 
 def completion_prefix_at(source: str, offset: int) -> str:
-    if not source:
-        return ""
-
-    offset = max(0, min(offset, len(source)))
-    start = offset
-    while start > 0 and _is_symbol_char(source[start - 1]):
-        start -= 1
-    return source[start:offset]
+    start, end = completion_span_at(source, offset)
+    return source[start:end]
 
 
 def completion_span_at(source: str, offset: int) -> tuple[int, int]:
